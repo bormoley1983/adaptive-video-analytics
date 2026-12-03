@@ -129,7 +129,7 @@ class PostgresEventSink:
             raise
         self._pool = pool
 
-    EXPECTED_REVISION = "0004"
+    EXPECTED_REVISION = "0005"
 
     def check_connection(self) -> None:
         """Verify a database connection is available."""

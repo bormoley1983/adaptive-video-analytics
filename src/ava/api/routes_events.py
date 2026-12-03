@@ -22,6 +22,7 @@ from ..application.event_read import (
 from ..application.identity import CallerIdentity
 from ..application.mutation import (
     REPRESENTATION_VERSION,
+    CameraAlreadyActive,
     IdempotencyKeyReused,
     InvalidIfMatch,
     MutationAdmission,
@@ -36,6 +37,8 @@ from ..application.mutation import (
 from .auth import reject_authentication
 from .dto_events import (
     CameraItem,
+    CameraPatchRequest,
+    CameraRequest,
     CamerasResponse,
     CameraState,
     EventDetailResponse,
@@ -63,7 +66,7 @@ def _caller(request: Request) -> CallerIdentity:
     return create_auth_dependency(policy)(request)
 
 
-def _problem(status: int, code: str, detail: str) -> HTTPException:
+def _problem(status: int, code: str, detail: str, headers: dict | None = None) -> HTTPException:
     """Build an RFC 9457 problem detail (handled by the app's handler)."""
     title = {
         400: "Bad Request",
@@ -76,6 +79,7 @@ def _problem(status: int, code: str, detail: str) -> HTTPException:
         status_code=status,
         detail={"type": "about:blank", "title": title, "status": status,
                 "code": code, "detail": detail},
+        headers=headers,
     )
 
 
@@ -172,12 +176,20 @@ def list_cameras_route(
     except GrantLookupError as exc:
         raise _problem(502, "grant_data_unusable", str(exc)) from exc
     active_ids: set[str] | None = None
+    display_names: dict[str, str | None] | None = None
     camera_repo = state.camera_repository
     if camera_repo is not None:
-        active_ids = {c.camera_id for c in camera_repo.list_cameras()}
-    resources = list_cameras(grants, caller=caller, active_camera_ids=active_ids)
+        cameras = camera_repo.list_cameras()
+        active_ids = {c.camera_id for c in cameras}
+        display_names = {c.camera_id: c.display_name for c in cameras}
+    resources = list_cameras(
+        grants, caller=caller, active_camera_ids=active_ids, display_names=display_names
+    )
     return CamerasResponse(
-        cameras=[CameraItem(camera_id=c.camera_id, site_id=c.site_id) for c in resources]
+        cameras=[
+            CameraItem(camera_id=c.camera_id, site_id=c.site_id, display_name=c.display_name)
+            for c in resources
+        ]
     )
 
 
@@ -244,7 +256,113 @@ def get_camera_state(
         site_id=camera.site_id,
         deleted_at=camera.deleted_at,
         updated_at=camera.updated_at,
+        display_name=camera.display_name,
     )
+
+
+@router.post("/cameras", status_code=201)
+async def create_camera(
+    body: CameraRequest,
+    request: Request,
+    response: Response,
+    caller: CallerIdentity = Depends(_caller),  # noqa: B008
+) -> CameraState:
+    """Create a camera or reactivate a soft-deleted one (admin-only, F-2-S1).
+
+    Idempotent mutation. Returns 201 with CameraState and ETag on creation
+    or reactivation. Returns 409 when an active camera already exists with
+    the same ID and a fresh idempotency key. ``source_ref`` is write-only
+    and never appears in the response.
+    """
+    if "admin" not in caller.roles:
+        reject_authentication("insufficient_role", "admin role required")
+
+    state = request.app.state
+    camera_repo = state.camera_repository
+    if camera_repo is None:
+        raise _problem(502, "camera_registry_unavailable", "camera registry is not configured")
+
+    # The active-camera check runs inside the mutation transaction (after
+    # idempotency claim and scope lock), so retries replay correctly and
+    # concurrent creates are serialized. See execute_idempotent_mutation.
+    if_match_raw = request.headers.get("If-Match")
+    path = "/api/v1/cameras"
+    body_dict = body.model_dump()
+
+    _status, result_body, etag = await _execute_mutation(
+        request, caller, body.camera_id, "camera_put",
+        params={
+            "site_id": body.site_id,
+            "display_name": body.display_name,
+            "source_ref": body.source_ref,
+        },
+        if_match_raw=if_match_raw, path=path, body=body_dict,
+    )
+
+    if etag is not None:
+        response.headers["ETag"] = etag
+
+    if result_body is None:
+        raise _problem(502, "camera_write_failed", "camera write did not persist")
+    return CameraState(**result_body)
+
+
+@router.patch("/cameras/{camera_id}")
+async def patch_camera(
+    camera_id: str,
+    body: CameraPatchRequest,
+    request: Request,
+    response: Response,
+    caller: CallerIdentity = Depends(_caller),  # noqa: B008
+) -> CameraState:
+    """Partially update a camera (admin-only, F-2-S1).
+
+    Omitted fields keep their current value; explicit null clears the field.
+    If-Match is required (400 when absent). Returns 200 with CameraState and
+    updated ETag. ``source_ref`` is write-only and never appears in the
+    response.
+    """
+    if "admin" not in caller.roles:
+        reject_authentication("insufficient_role", "admin role required")
+
+    state = request.app.state
+    camera_repo = state.camera_repository
+    if camera_repo is None:
+        raise _problem(502, "camera_registry_unavailable", "camera registry is not configured")
+
+    # PATCH requires If-Match (modification must be conditional).
+    if_match_raw = request.headers.get("If-Match")
+    if if_match_raw is None:
+        raise _problem(400, "if_match_required", "If-Match header is required for PATCH")
+
+    path = f"/api/v1/cameras/{camera_id}"
+    # For the fingerprint, include _fields_set so that {"site_id": null} and
+    # {"display_name": null} produce different fingerprints (they make
+    # different changes). model_dump() alone would represent both as
+    # {"site_id": null, "display_name": null, "source_ref": null}.
+    body_dict = body.model_dump()
+    body_dict["_fields_set"] = sorted(body.model_fields_set)
+    # Pass which fields were explicitly present so the adapter can
+    # distinguish omitted (keep current) from explicit null (clear).
+    params: dict = {
+        "site_id": body.site_id,
+        "display_name": body.display_name,
+        "source_ref": body.source_ref,
+        "_fields_set": set(body.model_fields_set),
+    }
+
+    _status, result_body, etag = await _execute_mutation(
+        request, caller, camera_id, "camera_patch",
+        params=params,
+        if_match_raw=if_match_raw, path=path, body=body_dict,
+    )
+
+    if etag is not None:
+        response.headers["ETag"] = etag
+
+    if result_body is None:
+        raise _problem(502, "camera_write_failed", "camera write did not persist")
+    return CameraState(**result_body)
 
 
 async def _execute_mutation(
@@ -300,6 +418,8 @@ async def _execute_mutation(
 
     except TargetNotFound:
         raise _problem(404, "not_found", "camera not found") from None
+    except CameraAlreadyActive as exc:
+        raise _problem(409, "camera_exists", str(exc)) from exc
     except IdempotencyKeyReused:
         raise _problem(
             409, "idempotency_key_reused",
@@ -313,6 +433,7 @@ async def _execute_mutation(
     except PreconditionFailed as exc:
         raise _problem(
             412, "precondition_failed", str(exc),
+            headers={"ETag": exc.current_etag} if exc.current_etag else None,
         ) from exc
     except InvalidIfMatch as exc:
         raise _problem(400, "invalid_if_match", str(exc)) from exc

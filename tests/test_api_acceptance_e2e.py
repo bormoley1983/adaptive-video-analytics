@@ -59,11 +59,19 @@ def api():
             evidence.mkdir(parents=True, exist_ok=True)
             runner_proof.update(fixture_sha256=APPROVED_EVENTS_SHA256, seeded_records=len(records))
             (evidence / "runner-package.json").write_text(json.dumps(runner_proof, indent=2))
+            identity.camera_log_markers = set()
             with running_api(identity, dsn) as (client, proof_path):
                 proof = json.loads(proof_path.read_text())
                 assert proof["noneditable"] and proof["startup_complete"]
                 assert proof["module_sha256"] == runner_proof["module_sha256"]
                 yield client, identity, records
+            if identity.camera_log_markers:
+                server_log = identity.evidence_root / (identity.name + "-http") / "server.log"
+                assert server_log.is_file(), "server log missing after shutdown"
+                log_text = server_log.read_text()
+                assert all(marker not in log_text for marker in identity.camera_log_markers), (
+                    "camera source reference leaked into server log"
+                )
 
 
 @pytest.fixture
@@ -184,3 +192,102 @@ def test_human_viewer_cannot_replace_the_trusted_grant(assigned):
     assert denied.status_code == 401
     assert denied.json()["code"] == "insufficient_role"
     assert client.get(f"/api/v1/events/{records[0]['event_id']}", headers=headers(viewer)).status_code == 200
+
+
+# --- Camera write workflow (installed real-HTTP API) ---
+
+def _camera_headers(admin: str, idempotency_key: str | None = None) -> dict:
+    h = {"Authorization": "Bearer " + admin,
+         "X-Correlation-Id": str(uuid.uuid4())}
+    if idempotency_key is not None:
+        h["Idempotency-Key"] = idempotency_key
+    return h
+
+
+def test_camera_create_patch_replay_and_redaction(assigned):
+    client, identity, _records, admin = assigned
+    camera_id = "cam-e2e-" + uuid.uuid4().hex[:12]
+    source_ref = "secret-manager:cam/e2e-test/rtsp"
+    idem_key = str(uuid.uuid4())
+
+    # POST create
+    created = client.post("/api/v1/cameras", headers=_camera_headers(admin, idem_key),
+                          json={"camera_id": camera_id, "display_name": "E2E Test Cam",
+                                "site_id": SITE, "source_ref": source_ref})
+    assert created.status_code == 201, created.text
+    body = created.json()
+    etag = created.headers["ETag"]
+    assert etag.startswith('"')
+    # source_ref must never appear in the response
+    assert source_ref not in created.text
+    assert "source_ref" not in body
+
+    # Same-request replay (same key + same fingerprint)
+    replayed = client.post("/api/v1/cameras", headers=_camera_headers(admin, idem_key),
+                           json={"camera_id": camera_id, "display_name": "E2E Test Cam",
+                                 "site_id": SITE, "source_ref": source_ref})
+    assert replayed.status_code == 201
+    assert replayed.json() == body
+
+    # Fresh key on active camera → 409
+    conflict = client.post("/api/v1/cameras", headers=_camera_headers(admin, str(uuid.uuid4())),
+                           json={"camera_id": camera_id, "display_name": "E2E Test Cam"})
+    assert conflict.status_code == 409
+    assert conflict.json()["code"] == "camera_exists"
+
+    # PATCH with If-Match
+    patched = client.patch(f"/api/v1/cameras/{camera_id}",
+                           headers={**_camera_headers(admin, str(uuid.uuid4())),
+                                    "If-Match": etag},
+                           json={"display_name": "E2E Renamed"})
+    assert patched.status_code == 200, patched.text
+    new_etag = patched.headers["ETag"]
+    assert new_etag != etag
+    assert patched.json()["display_name"] == "E2E Renamed"
+    assert source_ref not in patched.text
+
+    # Stale If-Match → 412
+    stale = client.patch(f"/api/v1/cameras/{camera_id}",
+                         headers={**_camera_headers(admin, str(uuid.uuid4())),
+                                  "If-Match": etag},
+                         json={"display_name": "Stale"})
+    assert stale.status_code == 412
+
+    # PATCH without If-Match → 400
+    no_precondition = client.patch(f"/api/v1/cameras/{camera_id}",
+                                   headers=_camera_headers(admin, str(uuid.uuid4())),
+                                   json={"display_name": "No Precondition"})
+    assert no_precondition.status_code == 400
+
+    # Rejected validation input (invalid source_ref pattern)
+    invalid_source_ref = "bad ref with whitespace"
+    identity.camera_log_markers.update((source_ref, invalid_source_ref))
+    rejected = client.post("/api/v1/cameras", headers=_camera_headers(admin, str(uuid.uuid4())),
+                           json={"camera_id": "cam-e2e-" + uuid.uuid4().hex[:8],
+                                 "source_ref": invalid_source_ref})
+    assert rejected.status_code == 422
+    # The rejected input must not appear in the response body
+    assert invalid_source_ref not in rejected.text
+    # The valid source_ref from the create must also not leak
+    assert source_ref not in rejected.text
+
+    # Human viewer cannot create cameras
+    viewer = identity.human_token()
+    denied = client.post("/api/v1/cameras", headers=_camera_headers(viewer, str(uuid.uuid4())),
+                         json={"camera_id": "cam-e2e-" + uuid.uuid4().hex[:8]})
+    assert denied.status_code == 401
+
+def test_camera_create_replay_changed_fingerprint_409(assigned):
+    client, _identity, _records, admin = assigned
+    camera_id = "cam-e2e-" + uuid.uuid4().hex[:12]
+    idem_key = str(uuid.uuid4())
+
+    first = client.post("/api/v1/cameras", headers=_camera_headers(admin, idem_key),
+                        json={"camera_id": camera_id, "display_name": "First"})
+    assert first.status_code == 201
+
+    # Same key, different payload → 409 idempotency_key_reused
+    changed = client.post("/api/v1/cameras", headers=_camera_headers(admin, idem_key),
+                          json={"camera_id": camera_id, "display_name": "Changed"})
+    assert changed.status_code == 409
+    assert changed.json()["code"] == "idempotency_key_reused"

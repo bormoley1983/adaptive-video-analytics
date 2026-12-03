@@ -43,6 +43,11 @@ class Camera:
     mapping). Grants are independently revocable via hard delete; they are
     safe to remove because the camera row, not the grant row, is what events
     map to.
+
+    ``display_name`` is an optional human-readable label (F-2-S1).
+    ``source_ref`` is a secret-manager reference (write-only, never returned
+    in API responses) pointing to the credential store entry for this
+    camera's stream source (F-2-S1).
     """
 
     camera_id: str
@@ -50,6 +55,8 @@ class Camera:
     deleted_at: str | None = None
     updated_at: str | None = None
     revision: int = 1
+    display_name: str | None = None
+    source_ref: str | None = None
 
 
 class GrantLookupError(Exception):

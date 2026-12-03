@@ -21,6 +21,16 @@ class TargetNotFound(Exception):
     """The mutation target has never existed."""
 
 
+class CameraAlreadyActive(Exception):
+    """A camera_put targets a camera that already exists and is active."""
+
+    code = "camera_exists"
+
+    def __init__(self, camera_id: str) -> None:
+        super().__init__(f"camera {camera_id!r} already exists and is active")
+        self.camera_id = camera_id
+
+
 class IdempotencyKeyReused(Exception):
     """The caller reused a key for a different logical operation."""
 
@@ -140,8 +150,9 @@ class MutationTransaction(Protocol):
         Args:
             camera_id: The target camera identifier.
             operation: One of ``"grant_put"``, ``"grant_delete"``,
-                ``"camera_delete"``.
-            params: Operation-specific parameters (e.g. site_id, tenant_ids).
+                ``"camera_delete"``, ``"camera_put"``, ``"camera_patch"``.
+            params: Operation-specific parameters (e.g. site_id, tenant_ids,
+                display_name, source_ref).
 
         Returns:
             Updated:class:`TargetState` after the mutation and any revision
@@ -205,7 +216,8 @@ def compute_fingerprint(
 # the wire format of GrantResponse or CameraState changes, which invalidates
 # all previously issued validators ("every change to the selected
 # representation data or variants must change its strong validator").
-REPRESENTATION_VERSION = 1
+# v2: CameraState now includes display_name (F-2-S1).
+REPRESENTATION_VERSION = 2
 
 
 def make_etag(
@@ -320,6 +332,11 @@ async def execute_idempotent_mutation(
 
     Matching completed claims replay before target-state preconditions.
     Failures and cancellation roll back the pending claim and state changes.
+
+    For ``camera_put``: the active-camera check runs inside the transaction
+    after the idempotency claim and scope lock, so retries of a successful
+    create replay from the stored result (201) rather than hitting 409, and
+    concurrent creates are serialized by the scope lock.
     """
     # Parse If-Match before the transaction (malformed → 400, no txn needed).
     if_match_tags: list[str] | None = None
@@ -342,25 +359,26 @@ async def execute_idempotent_mutation(
             await txn.rollback()
             return replay
 
-
         await txn.lock_scope(scope)
-
 
         target = await txn.read_target(camera_id)
 
+        # camera_put: reject when an active (non-deleted) camera already
+        # exists. This check is inside the transaction after the scope lock,
+        # so concurrent creates are serialized and retries replay correctly.
+        if operation == "camera_put" and target.exists and target.data is not None \
+                and target.data.get("deleted_at") is None:
+            raise CameraAlreadyActive(camera_id)
 
         # if_match_tags is None only when no If-Match header was supplied
         # (no precondition); a present header always yields a non-empty list.
         if if_match_tags is not None and not etag_matches(if_match_tags, target.etag):
             raise PreconditionFailed(target.etag)
 
-
         updated = await txn.apply_mutation(camera_id, operation, params)
-
 
         result = _build_result(operation, updated)
         await txn.store_completed(key_hash, result.status_code, result.body, result.etag)
-
 
         await txn.commit()
         return result
@@ -394,6 +412,20 @@ def _build_result(operation: str, target: TargetState) -> MutationResult:
 
 
         return MutationResult(status_code=204, body=None, etag=None)
+
+    if operation in ("camera_put", "camera_patch"):
+        # CameraState body with display_name (no source_ref — write-only).
+        data = target.data if isinstance(target.data, dict) else {}
+        body = {
+            "camera_id": data.get("camera_id"),
+            "site_id": data.get("site_id"),
+            "deleted_at": data.get("deleted_at"),
+            "updated_at": data.get("updated_at"),
+            "display_name": data.get("display_name"),
+        }
+        etag = target.etag  # Camera ETag (resource_type="camera")
+        status = 201 if operation == "camera_put" else 200
+        return MutationResult(status_code=status, body=body, etag=etag)
 
     raise ValueError(f"unknown mutation operation: {operation!r}")
 

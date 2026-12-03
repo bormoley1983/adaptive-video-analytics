@@ -41,6 +41,7 @@ class CameraResource:
 
     camera_id: str
     site_id: str | None
+    display_name: str | None = None
 
 
 def _to_utc(value: str | None) -> datetime | None:
@@ -156,15 +157,23 @@ def list_cameras(
     *,
     caller: CallerIdentity,
     active_camera_ids: set[str] | None = None,
+    display_names: dict[str, str | None] | None = None,
 ) -> list[CameraResource]:
     """Inventory of cameras visible to the caller (D4), sorted by ID.
 
     When *active_camera_ids* is provided, only cameras in that set are
     included (F-1-S6: soft-deleted cameras are excluded from inventory).
     When None, all granted cameras are returned (backward-compatible).
+
+    When *display_names* is provided (camera_id → display_name mapping),
+    the display name is included in each resource (F-2-S1).
     """
     resources = [
-        CameraResource(camera_id=g.camera_id, site_id=g.site_id)
+        CameraResource(
+            camera_id=g.camera_id,
+            site_id=g.site_id,
+            display_name=display_names.get(g.camera_id) if display_names else None,
+        )
         for g in grants.values()
         if camera_accessible(g, caller)
         and (active_camera_ids is None or g.camera_id in active_camera_ids)

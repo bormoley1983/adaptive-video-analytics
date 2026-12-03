@@ -22,7 +22,9 @@ def installed_api_provenance() -> dict:
     modules = {}
     module_hashes = {}
     for name in ("ava", "ava.api.app", "ava.infrastructure.jwks_verifier",
-                 "ava.persistence.postgres"):
+                 "ava.persistence.postgres", "ava.api.routes_events",
+                 "ava.api.dto_events", "ava.application.mutation",
+                 "ava.persistence.mutation_postgres"):
         path = Path(import_module(name).__file__).resolve()
         if not path.is_relative_to(prefix) or "site-packages" not in path.parts:
             raise RuntimeError("API acceptance cannot load source-checkout modules")

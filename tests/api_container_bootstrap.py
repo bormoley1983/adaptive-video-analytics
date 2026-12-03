@@ -17,7 +17,7 @@ def main():
     import httpx
     import uvicorn
 
-    from ava.api.app import AppConfig, create_app
+    from ava.api.app import AppConfig, compose_postgres_app, create_app
     from ava.infrastructure.jwks_verifier import JwksRsaVerifier
 
     config = json.loads(sys.stdin.readline())
@@ -39,7 +39,10 @@ def main():
     proof_path = Path("/tmp/api-provenance.json")
     proof_path.write_text(json.dumps(proof, indent=2))
     policy = JwksRsaVerifier(issuer, config["jwks_uri"], "ava-api")
-    app = create_app(AppConfig(identity_policy=policy))
+    if "dsn" in config:
+        app = compose_postgres_app(config["dsn"], identity_policy=policy)
+    else:
+        app = create_app(AppConfig(identity_policy=policy))
     production_lifespan = app.router.lifespan_context
 
     @asynccontextmanager

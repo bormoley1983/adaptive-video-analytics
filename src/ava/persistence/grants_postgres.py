@@ -67,7 +67,7 @@ def _row_to_grant(row: tuple) -> CameraGrant:
 class PostgresGrantRepository:
     """GrantRepository over PostgreSQL; also exposes the admin write path."""
 
-    EXPECTED_REVISION = "0004"
+    EXPECTED_REVISION = "0005"
 
     def __init__(self, dsn: str, *, pool_min: int = 1, pool_max: int = 4) -> None:
         self._dsn = dsn

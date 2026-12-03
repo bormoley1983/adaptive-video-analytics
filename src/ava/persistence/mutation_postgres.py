@@ -119,16 +119,22 @@ class _MutationTransaction:
             kind = "grant"
         else:
             cur = await self._execute(
-                "SELECT site_id, deleted_at, updated_at, revision FROM cameras WHERE camera_id = %s",
+                "SELECT site_id, deleted_at, updated_at, revision, display_name "
+                "FROM cameras WHERE camera_id = %s",
                 (camera_id,),
             )
             row = await cur.fetchone()
             if row is None:
+                # camera_put allows creation of absent targets;
+                # camera_patch and camera_delete require an existing row.
+                if self._operation == "camera_put":
+                    return TargetState(False)
                 raise TargetNotFound(camera_id)
-            site, deleted, updated, revision = row
+            site, deleted, updated, revision, display_name = row
             data = {"camera_id": camera_id, "site_id": site,
                     "deleted_at": deleted.isoformat() if deleted else None,
-                    "updated_at": updated.isoformat()}
+                    "updated_at": updated.isoformat(),
+                    "display_name": display_name}
             kind = "camera"
         return TargetState(True, revision,
                            make_etag(kind, camera_id, REPRESENTATION_VERSION, revision), data)
@@ -158,6 +164,47 @@ class _MutationTransaction:
             await self._execute(
                 "UPDATE cameras SET deleted_at = now(), updated_at = now(), revision = revision + 1 "
                 "WHERE camera_id = %s AND deleted_at IS NULL", (camera_id,))
+        elif operation == "camera_put":
+            # Full upsert: create or re-activate with all provided fields.
+            await self._execute(
+                "INSERT INTO cameras (camera_id, site_id, display_name, source_ref, deleted_at, updated_at) "
+                "VALUES (%s, %s, %s, %s, NULL, now()) "
+                "ON CONFLICT (camera_id) DO UPDATE SET "
+                "site_id = EXCLUDED.site_id, "
+                "display_name = EXCLUDED.display_name, "
+                "source_ref = EXCLUDED.source_ref, "
+                "deleted_at = NULL, "
+                "updated_at = now(), "
+                "revision = cameras.revision + 1",
+                (camera_id, params.get("site_id"), params.get("display_name"), params.get("source_ref")),
+            )
+        elif operation == "camera_patch":
+            # Partial update: omitted fields keep their value; explicit null
+            # clears. _fields_set distinguishes present (even if None) from
+            # absent in the JSON body. Only pass a parameter for each field
+            # that was explicitly supplied, so the placeholder count matches
+            # the parameter count.
+            fields_set = params.get("_fields_set", set())
+            set_clauses: list[str] = []
+            bind_params: list[Any] = []
+            if "site_id" in fields_set:
+                set_clauses.append("site_id = %s")
+                bind_params.append(params.get("site_id"))
+            if "display_name" in fields_set:
+                set_clauses.append("display_name = %s")
+                bind_params.append(params.get("display_name"))
+            if "source_ref" in fields_set:
+                set_clauses.append("source_ref = %s")
+                bind_params.append(params.get("source_ref"))
+            set_clauses.append("deleted_at = NULL")
+            set_clauses.append("updated_at = now()")
+            set_clauses.append("revision = revision + 1")
+            bind_params.append(camera_id)
+            await self._execute(
+                f"UPDATE cameras SET {', '.join(set_clauses)} "
+                f"WHERE camera_id = %s",
+                tuple(bind_params),
+            )
         else:
             raise ValueError(f"unknown mutation: {operation}")
         return await self.read_target(camera_id)
