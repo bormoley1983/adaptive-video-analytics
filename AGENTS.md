@@ -6,14 +6,15 @@ Applies to every model and client. This file owns operational workflow; [test ru
 
 - Inspect status, relevant files and `README.md`. Read existing `docs/intro.md`, the current task checkpoint, applicable ADRs, `docs/tests_rules.md` and latest progress once when relevant. Report missing context once; block only decisions that depend on it. Preserve unrelated edits without reformatting, renaming or overwriting them.
 - Define the smallest observable outcome, owned files, dependencies and acceptance criteria. Split large work into ordered bounded deliverables; do not add infrastructure without active behavior requiring it.
-- Read-only discovery, review and delegation may precede plan approval. Ask only unresolved questions; resolved answers need no reconfirmation. Implementation follows the human gates below.
+- Read-only discovery, review and delegation may precede authorization. Ask only unresolved questions; resolved answers need no reconfirmation. Follow the authorization boundaries below.
 
-## Human gates
+## Authorization and escalation
 
-1. **Plan:** combine resolved QA, recommendation, scope, validation gates, guardrails and integration path in one approval-ready plan. Obtain explicit human confirmation before implementation; do not separately seek explanation, recommendation or policy approval. One confirmation authorizes that scope, including delegated assignments. Unresolved decisions block dependent work; material scope or assumption changes require affected QA and one revised-plan confirmation.
-2. **Commit/history:** obtain single-use approval of the exact diff, validation results and proposed commit message before committing or rewriting history. A material diff/message change requires fresh approval. Never commit directly to `develop` or amend/rewrite a direct commit already there.
+A clear, bounded user request authorizes work needed to deliver its outcome within stated constraints. For larger or ambiguous work, present one plan covering scope, acceptance criteria, validation, guardrails, assignments and integration; obtain confirmation before dependent implementation. Resolved decisions need no reconfirmation. An approved scope authorizes routine investigation, iterations, fixes, tests, runs, documentation, checkpoints and safe recovery needed to complete it.
 
-Human gates cannot be delegated or inferred from silence, task requests, other-scope approvals, tests or agent approval. At a gate, name the required decision and reason, link precise scope/diff/evidence and limitations, give numbered review steps and approval/change options, and state what is blocked and happens next. Continue independent authorized work. Prepare reviewable work first; do not ask humans to perform safe agent work or approve provisional evidence as a quality baseline.
+The approved integration path may authorize commits, pushes, pull requests and merging the expected head after required checks and reviews pass. State these actions in the plan when they are intended; do not infer authorization for them from a request that does not establish an integration path. Never commit directly to `develop` or amend/rewrite a direct commit already there. Rewriting history, destructive actions and changes to shared workloads require explicit authorization appropriate to their impact.
+
+Continue independent authorized work and escalate only when a material scope or assumption change, unresolved product or policy decision, protected action, missing permission, unsafe conflict, or a required check or prerequisite that cannot be resolved within scope prevents progress. Investigate and fix failures within scope before escalating; report evidence, limitations, the decision needed and what remains possible. Platform and external-service approvals still apply.
 
 ## Delegation and isolation
 
@@ -56,16 +57,21 @@ Before implementation, persist one private `.md` checkpoint per bounded delivera
 - branch/committed base and assignments;
 - ordered gates with current status, exact commands/results and persistent evidence paths;
 - changed/untracked files, observable behavior, limitations and requested private-document updates at handoff;
-- recovery-patch path and exact next action.
+- recovery-patch path and exact next action;
+- task metrics: start and finish time, elapsed time, available AI execution time and token usage, models, iterations or delegated assignments, checks and retries, blockers and outcome. Mark unavailable measurements unavailable; distinguish measured values from estimates and avoid prompts, credentials and sensitive data.
 
-Update after each gate and before handoff so resumption needs neither chat history nor `/tmp`. Keep private evidence out of Git; checkpoints reference evidence by path. Save a current recovery patch including new files before handoff. Use persistent storage for plans, evidence and recovery; `/tmp` is disposable scratch only.
+Update at meaningful milestones, on blockers and before handoff so resumption needs neither chat history nor `/tmp`; routine iterations do not require human approval. Keep private evidence out of Git; checkpoints reference evidence by path. Save a current recovery patch including new files before handoff. Use persistent storage for plans, evidence and recovery; `/tmp` is disposable scratch only.
 
 Finish and validate one deliverable at a time, then checkpoint. Start fresh for materially different work or context pressure; no forced reset between related deliverables. Never interrupt an edit, test or merge to compact; record interrupted state before resuming. Clean caches only when supported and understood, preserving project files, dependencies, evidence, worktrees and recovery artifacts. Do not start unrelated work.
 
+## Continuous improvement
+
+During task iterations and agent steps, record actionable observations about repeated friction, avoidable retries, authorization, tests and documentation in a private `docs/dev-plan/` improvement register. Capture evidence, proposed change, expected benefit, risks, status and outcome without secrets or private content. Apply routine fixes within the authorized task; process changes outside that scope require appropriate authorization.
+
+When a review is invoked, group new observations weekly and evaluate recommendations biweekly against evidence, cost and risk; record decisions, owners and follow-up. Implement approved improvements as bounded tasks and assess their outcomes in a later review. These instructions do not schedule reviews: use an explicitly configured scheduler if available, otherwise report that periodic execution depends on a future invocation. Do not claim a review ran without evidence.
+
 ## Review and integration
 
-A read-only review finishes with findings; an editing step is ready for human review after affected checks and checkpointing. Leave changes uncommitted at the commit gate. Repository integration is complete only after push, merge-request review into `develop` and affected checks on the combined state.
-
-After exact task-commit approval, the confirmed integration path needs no extra routine approval: integrate only the expected PR head with required checks passing and a mergeable PR. Stop for conflicts, failing checks or material scope changes.
+A read-only review finishes with findings. For an approved integration path, review the final changes and validation evidence, then commit, push and integrate only the expected PR head with required checks and reviews passing and a mergeable PR. Fix failures and resolvable conflicts within scope; escalate unsafe conflicts, missing permissions, unresolved review requirements or material scope changes. If integration was not authorized, leave the change reviewable and identify the remaining decision.
 
 After integration, synchronize the `develop` worktree and report affected combined-check results. Verify `git merge-base --is-ancestor <branch> origin/develop` and a clean task worktree before `git worktree remove <path>`, `git branch -d <branch>` and `git push origin --delete <branch>`; then `git fetch origin --prune`. Never force-delete unmerged branches or another agent's work. Cleanup otherwise requires explicit abandonment and artifact recovery.
