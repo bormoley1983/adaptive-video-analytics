@@ -5,6 +5,7 @@ Applies to every model and client. This file owns operational workflow; [test ru
 ## Start and scope
 
 - Inspect status, relevant files and `README.md`. Read existing `docs/intro.md`, the current task checkpoint, applicable ADRs, `docs/tests_rules.md` and latest progress once when relevant. Report missing context once; block only decisions that depend on it. Preserve unrelated edits without reformatting, renaming or overwriting them.
+- At task start, inventory worktrees and branches with `scripts/worktree_preserve.py` when available; record the task worktree, owner and observed state in the private worktree ledger. Coordinate with active owners before inspecting or capturing changing work.
 - Define the smallest observable outcome, owned files, dependencies and acceptance criteria. Split large work into ordered bounded deliverables; do not add infrastructure without active behavior requiring it.
 - Read-only discovery, review and delegation may precede authorization. Ask only unresolved questions; resolved answers need no reconfirmation. Follow the authorization boundaries below.
 
@@ -74,4 +75,8 @@ When a review is invoked, group new observations weekly and evaluate recommendat
 
 A read-only review finishes with findings. For an approved integration path, review the final changes and validation evidence, then commit, push and integrate only the expected PR head with required checks and reviews passing and a mergeable PR. Fix failures and resolvable conflicts within scope; escalate unsafe conflicts, missing permissions, unresolved review requirements or material scope changes. If integration was not authorized, leave the change reviewable and identify the remaining decision.
 
-After integration, synchronize the `develop` worktree and report affected combined-check results. Verify `git merge-base --is-ancestor <branch> origin/develop` and a clean task worktree before `git worktree remove <path>`, `git branch -d <branch>` and `git push origin --delete <branch>`; then `git fetch origin --prune`. Never force-delete unmerged branches or another agent's work. Cleanup otherwise requires explicit abandonment and artifact recovery.
+Before any worktree cleanup, refresh its inventory, coordinate with its owner, preserve and verify required changes and evidence, and record the cleanup decision in the private ledger. A successful snapshot alone does not authorize removal or prove ignored evidence is preserved. After integration, synchronize the `develop` worktree and report affected combined-check results. Verify `git merge-base --is-ancestor <branch> origin/develop` and a clean task worktree before `git worktree remove <path>`, `git branch -d <branch>` and `git push origin --delete <branch>`; then `git fetch origin --prune`. Never force-delete unmerged branches or another agent's work. Cleanup otherwise requires explicit abandonment and artifact recovery.
+
+## End of development flow
+
+Before the final handoff or worktree cleanup, run `scripts/worktree_preserve.py` inventory and, for the task worktree, a private snapshot as documented in `README.md`. Coordinate with the owner and inspect paths for credentials before capture; review excluded or inaccessible files and verify recovery. Update `docs/dev-plan/worktree-ledger.md` in the primary checkout with the observation time, task state, snapshot location, exclusions and next action. A snapshot does not authorize cleanup or establish that ignored evidence is preserved; follow the cleanup and artifact-recovery safeguards above.
