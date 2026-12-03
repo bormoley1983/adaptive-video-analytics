@@ -388,6 +388,98 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
+    post:
+      operationId: createCamera
+      summary: Create a camera or reactivate a soft-deleted one (admin)
+      description: |
+        Idempotent mutation (ADR-20). Requires Idempotency-Key. Creates a new
+        camera row with optional ``display_name`` and ``source_ref``
+        (secret-manager reference, write-only). Returns 201 with CameraState
+        and ETag on creation or reactivation. Returns 409 when an active
+        camera already exists with the same ID and a fresh idempotency key.
+        ``source_ref`` is never returned in responses. Admin-only (F-2-S1).
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/IfMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CameraRequest"
+      responses:
+        "201":
+          description: Camera created or reactivated.
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+            X-Correlation-Id:
+              $ref: "#/components/headers/XCorrelationId"
+            X-Request-Id:
+              $ref: "#/components/headers/XRequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CameraState"
+        "400":
+          description: Missing or malformed Idempotency-Key, or invalid request body.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/XCorrelationId"
+            X-Request-Id:
+              $ref: "#/components/headers/XRequestId"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+        "401":
+          description: Missing, invalid token or non-admin caller.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/XCorrelationId"
+            X-Request-Id:
+              $ref: "#/components/headers/XRequestId"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+        "409":
+          description: Camera already exists (active), or idempotency key reused.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/XCorrelationId"
+            X-Request-Id:
+              $ref: "#/components/headers/XRequestId"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+        "412":
+          description: If-Match does not match the current revision.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/XCorrelationId"
+            X-Request-Id:
+              $ref: "#/components/headers/XRequestId"
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+        "422":
+          description: Request body or parameters failed validation.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/XCorrelationId"
+            X-Request-Id:
+              $ref: "#/components/headers/XRequestId"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
   /grants/{camera_id}:
     parameters:
       - $ref: "#/components/parameters/XCorrelationId"
@@ -760,6 +852,114 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
+    patch:
+      operationId: patchCamera
+      summary: Partially update a camera (admin)
+      description: |
+        Idempotent mutation (ADR-20). Requires Idempotency-Key and If-Match.
+        Omitted fields keep their current value; explicit null clears the
+        field. At least one of ``site_id``, ``display_name``, or
+        ``source_ref`` must be present. Returns 200 with CameraState and
+        updated ETag. ``source_ref`` is write-only and never returned in
+        responses. Admin-only (F-2-S1).
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: camera_id
+          in: path
+          required: true
+          schema:
+            type: string
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/IfMatchRequired"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CameraPatchRequest"
+      responses:
+        "200":
+          description: Camera updated.
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+            X-Correlation-Id:
+              $ref: "#/components/headers/XCorrelationId"
+            X-Request-Id:
+              $ref: "#/components/headers/XRequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CameraState"
+        "400":
+          description: Missing or malformed Idempotency-Key, or missing If-Match.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/XCorrelationId"
+            X-Request-Id:
+              $ref: "#/components/headers/XRequestId"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+        "401":
+          description: Missing, invalid token or non-admin caller.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/XCorrelationId"
+            X-Request-Id:
+              $ref: "#/components/headers/XRequestId"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+        "404":
+          description: No camera row exists for this ID.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/XCorrelationId"
+            X-Request-Id:
+              $ref: "#/components/headers/XRequestId"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+        "409":
+          description: Idempotency key reused with different request.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/XCorrelationId"
+            X-Request-Id:
+              $ref: "#/components/headers/XRequestId"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+        "412":
+          description: If-Match does not match the current revision.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/XCorrelationId"
+            X-Request-Id:
+              $ref: "#/components/headers/XRequestId"
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+        "422":
+          description: Request body or parameters failed validation.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/XCorrelationId"
+            X-Request-Id:
+              $ref: "#/components/headers/XRequestId"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
 components:
   headers:
     XRequestId:
@@ -830,6 +1030,19 @@ components:
       description: |
         Strong validator from a previous ETag response. When supplied, the
         mutation proceeds only if a strong tag matches the current target
+        representation; lists of quoted tags and * are supported. Wildcard
+        requires an existing target. Weak tags never strongly match. False
+        conditions yield 412 unless a normal error such as 404 takes precedence.
+      schema:
+        type: string
+        examples: ['"0b01f567663dc137defa6128801b494e"']
+    IfMatchRequired:
+      name: If-Match
+      in: header
+      required: true
+      description: |
+        Strong validator from a previous ETag response (required for PATCH).
+        The mutation proceeds only if a strong tag matches the current target
         representation; lists of quoted tags and * are supported. Wildcard
         requires an existing target. Weak tags never strongly match. False
         conditions yield 412 unless a normal error such as 404 takes precedence.
@@ -1267,6 +1480,9 @@ components:
         site_id:
           type: ["string", "null"]
           description: Canonical site ULID; null when the camera has no site.
+        display_name:
+          type: ["string", "null"]
+          description: Human-readable label (F-2-S1); null when unset.
 
     CamerasResponse:
       type: object
@@ -1276,6 +1492,59 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/CameraItem"
+
+    CameraRequest:
+      type: object
+      description: |
+        Create or reactivate a camera (admin-only, F-2-S1). ``source_ref``
+        is a secret-manager reference (write-only) that must match the
+        opaque path pattern and is never returned in responses. Unknown
+        properties are rejected.
+      required: [camera_id]
+      additionalProperties: false
+      properties:
+        camera_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: "^(?!\\.\\.{0,1}$)[^\\s/\\x00]+$"
+          description: |
+            Non-empty, at most 128 chars. Must not contain whitespace, '/',
+            NUL, or be '.' or '..'. Interior dots are permitted (e.g. "cam.001").
+        site_id:
+          type: ["string", "null"]
+          minLength: 1
+          pattern: '^[^\u0000]*$'
+          description: Opaque site identifier; null when the camera has no site.
+        display_name:
+          type: ["string", "null"]
+          pattern: '^[^\u0000]*$'
+        source_ref:
+          type: ["string", "null"]
+          pattern: "^[a-zA-Z0-9][a-zA-Z0-9._:/\\-]{0,255}$"
+
+    CameraPatchRequest:
+      type: object
+      description: |
+        Partial update for a camera (admin-only, F-2-S1). Omitted fields
+        keep their current value; explicit null clears the field. At least
+        one of ``site_id``, ``display_name``, or ``source_ref`` must be
+        present. Unknown properties are rejected. ``source_ref`` is write-only
+        and never returned in responses.
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        site_id:
+          type: ["string", "null"]
+          minLength: 1
+          pattern: '^[^\u0000]*$'
+          description: Opaque site identifier; explicit null clears the site.
+        display_name:
+          type: ["string", "null"]
+          pattern: '^[^\u0000]*$'
+        source_ref:
+          type: ["string", "null"]
+          pattern: "^[a-zA-Z0-9][a-zA-Z0-9._:/\\-]{0,255}$"
 
     GrantRequest:
       type: object
@@ -1312,7 +1581,9 @@ components:
         Full camera row including soft-delete marker (admin-only, F-1-S6).
         Exposes ``deleted_at`` so operators can inspect soft-deleted cameras.
         Grants are independently revocable via hard delete; this schema
-        reflects camera state only.
+        reflects camera state only. ``display_name`` is an optional
+        human-readable label (F-2-S1); ``source_ref`` is write-only and
+        never appears in responses.
       required: [camera_id]
       properties:
         camera_id:
@@ -1326,6 +1597,9 @@ components:
         updated_at:
           type: ["string", "null"]
           format: date-time
+        display_name:
+          type: ["string", "null"]
+          description: Human-readable label (F-2-S1); null when unset.
 
     # ── External binding ────────────────────────────────────────────────
     Binding:

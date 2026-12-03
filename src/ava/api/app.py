@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Awaitable
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
+from fastapi.exception_handlers import request_validation_exception_handler as _starlette_422
+from fastapi.exceptions import RequestValidationError
+from starlette.responses import JSONResponse
 
 from ..application.capabilities import CapabilityRegistry
 from ..application.health import HealthContributor, ReadinessChecker
@@ -196,6 +200,71 @@ class AppConfig:
     mutation_admission: MutationAdmission | None = None
 
 
+_VALIDATION_FIELDS = frozenset({"camera_id", "site_id", "display_name", "source_ref"})
+
+
+def _redacted_validation_errors(exc: RequestValidationError) -> list[dict]:
+    """Map validation errors to safe, serializable field entries.
+
+    Locations and messages may themselves contain submitted values, so only
+    known camera-write field names are reflected; everything else is
+    reported as ``request`` with a fixed message.
+    """
+    errors = []
+    for error in exc.errors():
+        field = next(
+            (part for part in error.get("loc", ()) if isinstance(part, str)
+             and part in _VALIDATION_FIELDS),
+            "request",
+        )
+        errors.append({"field": field, "message": "Invalid value"})
+    return errors
+
+
+def _redacted_validation_response(request, exc: RequestValidationError) -> JSONResponse:
+    """Safe problem details for camera-write validation failures.
+
+    Camera writes accept a write-only ``source_ref``; the default FastAPI
+    422 body would reflect submitted values verbatim, so those two routes
+    get this redacted envelope instead. Other routes keep the framework's
+    standard 422 response unchanged.
+    """
+    return JSONResponse(
+        status_code=422,
+        media_type="application/problem+json",
+        content={
+            "type": "about:blank",
+            "title": "Unprocessable Entity",
+            "status": 422,
+            "code": "validation_error",
+            "detail": "Request validation failed",
+            "request_id": request.state.request_id,
+            "errors": _redacted_validation_errors(exc),
+        },
+    )
+
+
+async def _scoped_validation_handler(
+    request, exc: RequestValidationError
+) -> JSONResponse | Awaitable[JSONResponse]:  # type: ignore[type-arg]
+    """Apply the redacted 422 envelope only to camera write routes.
+
+    Route matching uses the resolved endpoint's name and method rather than
+    path string comparison, so it stays correct under any mount prefix.
+    Validation errors raised before routing (e.g. malformed JSON on an
+    unmatched path) fall back to the standard handler.
+    """
+    if request.scope.get("endpoint") is not None:
+        name = getattr(request.scope["endpoint"], "__name__", "")
+        method = request.scope.get("method", "").upper()
+        if (name, method) in _CAMERA_WRITE_ROUTES:
+            return _redacted_validation_response(request, exc)
+    return await _starlette_422(request, exc)
+
+
+_CAMERA_WRITE_ROUTES = frozenset({("create_camera", "POST"), ("patch_camera", "PATCH")})
+
+
 def create_app(config: AppConfig | None = None) -> FastAPI:
     """Create and configure the AVA FastAPI application.
 
@@ -219,6 +288,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
 
     app.add_exception_handler(AuthenticationError, problem_handler)
     app.add_exception_handler(HTTPException, problem_handler)
+    app.add_exception_handler(RequestValidationError, _scoped_validation_handler)
 
 
     app.state.readiness_checker = ReadinessChecker(cfg.health_contributors)

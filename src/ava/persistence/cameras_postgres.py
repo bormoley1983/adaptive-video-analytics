@@ -13,20 +13,20 @@ from .mutation_postgres import lock_camera
 logger = logging.getLogger(__name__)
 
 _SELECT_CAMERA_SQL = """
-SELECT camera_id, site_id, deleted_at, updated_at, revision
+SELECT camera_id, site_id, deleted_at, updated_at, revision, display_name, source_ref
 FROM cameras
 WHERE camera_id = %s AND deleted_at IS NULL
 """
 
 _SELECT_ALL_CAMERAS_SQL = """
-SELECT camera_id, site_id, deleted_at, updated_at, revision
+SELECT camera_id, site_id, deleted_at, updated_at, revision, display_name, source_ref
 FROM cameras
 WHERE deleted_at IS NULL
 ORDER BY camera_id
 """
 
 _SELECT_CAMERA_INCLUDE_DELETED_SQL = """
-SELECT camera_id, site_id, deleted_at, updated_at, revision
+SELECT camera_id, site_id, deleted_at, updated_at, revision, display_name, source_ref
 FROM cameras
 WHERE camera_id = %s
 """
@@ -39,6 +39,29 @@ SET site_id = EXCLUDED.site_id,
     deleted_at = NULL,
     updated_at = now(),
     revision = cameras.revision + 1
+"""
+
+_UPSERT_CAMERA_FULL_SQL = """
+INSERT INTO cameras (camera_id, site_id, display_name, source_ref, deleted_at, updated_at)
+VALUES (%s, %s, %s, %s, NULL, now())
+ON CONFLICT (camera_id) DO UPDATE
+SET site_id = EXCLUDED.site_id,
+    display_name = EXCLUDED.display_name,
+    source_ref = EXCLUDED.source_ref,
+    deleted_at = NULL,
+    updated_at = now(),
+    revision = cameras.revision + 1
+"""
+
+_PATCH_CAMERA_SQL = """
+UPDATE cameras SET
+    site_id = COALESCE(%s, site_id),
+    display_name = CASE WHEN %s IS NOT NULL THEN %s ELSE display_name END,
+    source_ref = CASE WHEN %s IS NOT NULL THEN %s ELSE source_ref END,
+    deleted_at = NULL,
+    updated_at = now(),
+    revision = revision + 1
+WHERE camera_id = %s
 """
 
 _SOFT_DELETE_CAMERA_SQL = """
@@ -57,9 +80,16 @@ WHERE camera_id = %s
 
 
 def _row_to_camera(row: tuple) -> Camera:
-    """Convert a (camera_id, site_id, deleted_at, updated_at, revision) row to a Camera."""
+    """Convert a camera row to a Camera.
+
+    Row shape: (camera_id, site_id, deleted_at, updated_at, revision[, display_name, source_ref]).
+    The last two columns are optional for backward compatibility with older
+    SELECT statements that do not yet project them.
+    """
     camera_id, site_id, deleted_at, updated_at = row[0], row[1], row[2], row[3]
     revision = row[4] if len(row) > 4 else 1
+    display_name = row[5] if len(row) > 5 else None
+    source_ref = row[6] if len(row) > 6 else None
     if not isinstance(camera_id, str) or not camera_id:
         raise ValueError(f"missing camera_id in row: {row!r}")
     if site_id is not None and (not isinstance(site_id, str) or not site_id):
@@ -72,13 +102,15 @@ def _row_to_camera(row: tuple) -> Camera:
         deleted_at=deleted_iso,
         updated_at=updated_iso,
         revision=revision,
+        display_name=display_name,
+        source_ref=source_ref,
     )
 
 
 class PostgresCameraRepository:
     """CameraRepository over PostgreSQL; also exposes the admin write path."""
 
-    EXPECTED_REVISION = "0004"
+    EXPECTED_REVISION = "0005"
 
     def __init__(self, dsn: str, *, pool_min: int = 1, pool_max: int = 4) -> None:
         self._dsn = dsn
