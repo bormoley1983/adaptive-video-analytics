@@ -110,7 +110,7 @@ def _row_to_camera(row: tuple) -> Camera:
 class PostgresCameraRepository:
     """CameraRepository over PostgreSQL; also exposes the admin write path."""
 
-    EXPECTED_REVISION = "0005"
+    EXPECTED_REVISION = "0006"
 
     def __init__(self, dsn: str, *, pool_min: int = 1, pool_max: int = 4) -> None:
         self._dsn = dsn

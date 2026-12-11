@@ -1,15 +1,15 @@
 # AVA reproducible dependency lock (B-016).
 #
-# Exact transitive closure captured from the tested `ava/e1:local` image on
-# ai-host1 (Python 3.12, torch cu130 wheels). A clean rebuild installs this
-# file first, then installs the `ava` package itself from source, so the
-# measured stack is reproduced exactly and a moving @main ref can never drift.
+# Inference baseline captured from the tested `ava/e1:local` image on ai-host1
+# (Python 3.12, torch cu130 wheels), plus the separately pinned source probe.
+# A clean rebuild installs this file first, then installs the package itself.
 #
 # Regenerate with:
 #   docker run --rm --entrypoint sh ava/e1:local \
 #     -c "pip freeze > /tmp/f.txt 2>/dev/null; cat /tmp/f.txt" \
 #     | grep -v '^ava @' > requirements.lock.txt
 #
+# After regenerating the baseline, restore the separately pinned source probe.
 # Note: `clip` is a git dependency pinned to the exact tested commit.
 
 annotated-types==0.8.0
@@ -99,3 +99,6 @@ PyJWT==2.10.1
 cryptography==44.0.3
 cffi==1.17.1
 pycparser==2.22
+
+# Structured source validation probe (not part of the measured inference baseline).
+av==18.1.1
