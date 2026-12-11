@@ -103,6 +103,36 @@ class _MutationTransaction:
     async def lock_scope(self, scope: MutationScope) -> None:
         await self._execute("SELECT pg_advisory_xact_lock(%s, %s)", scope_lock_key(scope))
 
+    async def insert_source_validation(self, job, ref_hash: str, source_ref: str, queue_limit: int) -> bool:
+        """Atomically enforce queue capacity and insert on the claim connection."""
+        await self.lock_scope(MutationScope("source-validation:queue"))
+        cur = await self._execute(
+            "SELECT count(*) FROM source_validations WHERE status = 'queued'"
+        )
+        if (await cur.fetchone())[0] >= queue_limit:
+            return False
+        await self._execute(
+            "INSERT INTO source_validations (job_id, tenant_id, site_id, camera_id, "
+            "source_ref_hash, source_ref, created_by_subject, status, probe_deadline_s, created_at, expires_at) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (job.job_id, job.tenant_id, job.site_id, job.camera_id, ref_hash, source_ref,
+             job.created_by_subject, job.status.value, job.probe_deadline_s,
+             job.created_at, job.expires_at),
+        )
+        return True
+
+    async def cancel_source_validation(self, job_id: str, tenant_id: str):
+        """Transition a current job and return its resulting state and timestamp."""
+        cur = await self._execute(
+            "UPDATE source_validations SET "
+            "status = CASE WHEN status = 'queued' THEN 'cancelled' ELSE 'cancellation_requested' END, "
+            "finished_at = CASE WHEN status = 'queued' THEN clock_timestamp() ELSE finished_at END "
+            "WHERE job_id = %s AND tenant_id = %s AND status IN ('queued', 'running') "
+            "RETURNING status, finished_at",
+            (job_id, tenant_id),
+        )
+        return await cur.fetchone()
+
     async def read_target(self, camera_id: str) -> TargetState:
         if self._operation.startswith("grant_"):
             cur = await self._execute(

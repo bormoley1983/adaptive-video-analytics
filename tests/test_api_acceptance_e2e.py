@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import socket
+import threading
+import time
 import uuid
 from datetime import datetime
 
+import psycopg
 import pytest
 from alembic.config import Config
 from api_acceptance_support import (
@@ -40,6 +44,7 @@ def api():
     records = load_approved_events(ROOT / "tests/fixtures/f1_s6_real_events_sanitized.json")
     with IdentityStack() as identity:
         dsn = identity.event_database()
+        identity.source_validation_dsn = dsn
         # Alembic's environment reads the DSN; never inherit a developer database or schema.
         with pytest.MonkeyPatch.context() as patch:
             patch.setenv("AVA_PG_DSN", dsn)
@@ -291,3 +296,124 @@ def test_camera_create_replay_changed_fingerprint_409(assigned):
                           json={"camera_id": camera_id, "display_name": "Changed"})
     assert changed.status_code == 409
     assert changed.json()["code"] == "idempotency_key_reused"
+
+
+@pytest.mark.parametrize("stored_source", [False, True])
+def test_source_validation_runs_through_installed_app_lifespan(assigned, stored_source):
+    client, identity, _records, admin = assigned
+    source_ref = "vault://e2e-source-validation-private-ref"
+    credential_url = "rtsp://e2e-private-user:e2e-private-password@127.0.0.1/stream"
+    markers = (source_ref, credential_url, "e2e-private-user", "e2e-private-password")
+    reference_hash = hashlib.sha256(source_ref.encode()).hexdigest()
+    identity.camera_log_markers.update(markers)
+    if stored_source:
+        camera_id = "cam-sv-e2e-" + uuid.uuid4().hex[:12]
+        created = client.post(
+            "/api/v1/cameras", headers=headers(admin),
+            json={"camera_id": camera_id, "site_id": SITE, "source_ref": source_ref},
+        )
+        assert created.status_code == 201, created.text
+        granted = client.put(
+            f"/api/v1/grants/{camera_id}", headers=headers(admin),
+            json={"site_id": SITE, "tenant_ids": ["tenant-a"]},
+        )
+        assert granted.status_code == 200, granted.text
+        request = {"camera_id": camera_id}
+    else:
+        request = {"source_ref": source_ref}
+
+    request_headers = headers(admin)
+    created = client.post("/api/v1/source-validations", headers=request_headers, json=request)
+    assert created.status_code == 202, created.text
+    job_id = created.json()["job_id"]
+    replay = client.post("/api/v1/source-validations", headers=request_headers, json=request)
+    assert replay.status_code == 202, replay.text
+    assert replay.json()["job_id"] == job_id
+
+    deadline = time.monotonic() + 15
+    while True:
+        response = client.get(f"/api/v1/source-validations/{job_id}", headers=headers(admin))
+        assert response.status_code == 200, response.text
+        if response.json()["status"] in {"succeeded", "failed", "cancelled"}:
+            break
+        assert time.monotonic() < deadline, "Accepted job did not reach a terminal state"
+        time.sleep(0.1)
+
+    assert response.json()["status"] == "succeeded", response.text
+    assert response.json()["result"]["width"] == 320
+    assert response.json()["result"]["height"] == 240
+    assert response.json()["result"]["fps"] == 25.0
+    assert reference_hash not in response.text
+    for marker in markers:
+        assert marker not in created.text
+        assert marker not in replay.text
+        assert marker not in response.text
+    with psycopg.connect(identity.source_validation_dsn) as connection:
+        row = connection.execute(
+            "SELECT source_ref, row_to_json(v)::text FROM source_validations v WHERE job_id = %s", (job_id,)
+        ).fetchone()
+    assert row is not None
+    assert row[0] == source_ref
+    assert all(marker not in row[1] for marker in markers[1:])
+
+
+def test_installed_production_probe_reports_unreachable(assigned):
+    client, identity, _records, admin = assigned
+    with socket.socket() as reserved:
+        reserved.bind(("127.0.0.1", 0))
+        source_ref = f"vault://e2e-unreachable-{reserved.getsockname()[1]}"
+        markers = (source_ref, "e2e-private-user", "e2e-private-password")
+        identity.camera_log_markers.update(markers)
+        created = client.post("/api/v1/source-validations", headers=headers(admin), json={"source_ref": source_ref})
+        assert created.status_code == 202
+        job_id = created.json()["job_id"]
+        deadline = time.monotonic() + 15
+        while True:
+            response = client.get(f"/api/v1/source-validations/{job_id}", headers=headers(admin))
+            assert response.status_code == 200
+            if response.json()["status"] in {"succeeded", "failed", "cancelled"}:
+                break
+            assert time.monotonic() < deadline
+            time.sleep(0.1)
+        assert response.json()["status"] == "failed"
+        assert response.json()["error_code"] == "unreachable"
+        assert all(marker not in response.text for marker in markers)
+        with psycopg.connect(identity.source_validation_dsn) as connection:
+            row = connection.execute("SELECT row_to_json(v)::text FROM source_validations v WHERE job_id = %s", (job_id,)).fetchone()
+        assert all(marker not in row[0] for marker in markers[1:])
+
+
+@pytest.mark.parametrize(("case", "expected"), [("auth", "auth_failed"), ("codec", "unsupported_codec")])
+def test_installed_production_probe_classifies_rtsp_errors(assigned, case, expected):
+    from test_source_validation_pyav_integration import RtspHandler, RtspServer
+
+    client, identity, _records, admin = assigned
+    with RtspServer(("127.0.0.1", 0), RtspHandler) as server:
+        server.case = case
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            source_ref = f"vault://e2e-{case}-{server.server_address[1]}"
+            markers = (source_ref, "e2e-private-user", "e2e-private-password")
+            identity.camera_log_markers.update(markers)
+            created = client.post("/api/v1/source-validations", headers=headers(admin), json={"source_ref": source_ref})
+            assert created.status_code == 202
+            job_id = created.json()["job_id"]
+            deadline = time.monotonic() + 15
+            while True:
+                response = client.get(f"/api/v1/source-validations/{job_id}", headers=headers(admin))
+                assert response.status_code == 200
+                if response.json()["status"] in {"succeeded", "failed", "cancelled"}:
+                    break
+                assert time.monotonic() < deadline
+                time.sleep(0.1)
+            assert response.json()["status"] == "failed"
+            assert response.json()["error_code"] == expected
+            assert all(marker not in created.text and marker not in response.text for marker in markers)
+            with psycopg.connect(identity.source_validation_dsn) as connection:
+                row = connection.execute("SELECT source_ref, row_to_json(v)::text FROM source_validations v WHERE job_id = %s", (job_id,)).fetchone()
+            assert row[0] == source_ref
+            assert all(marker not in row[1] for marker in markers[1:])
+        finally:
+            server.shutdown()
+            thread.join()

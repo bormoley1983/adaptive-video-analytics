@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -36,6 +37,8 @@ def compose_postgres_app(
     mutation_pool_min: int = 1,
     mutation_pool_max: int = 4,
     mutation_admission_limit: int = 4,
+    source_credential_resolver: object | None = None,
+    source_validation_worker: object | None = None,
 ) -> FastAPI:
     """Compose the full PostgreSQL-backed AVA API.
 
@@ -89,6 +92,9 @@ def compose_postgres_app(
     from ..persistence.grants_postgres import PostgresGrantRepository
     from ..persistence.mutation_postgres import PostgresMutationTransaction
     from ..persistence.postgres import PostgresEventSink
+    from ..persistence.source_validation_postgres import (
+        PostgresSourceValidationRepository,
+    )
 
     def _close_repos(*repos: object | None) -> None:
         for repo in repos:
@@ -106,10 +112,12 @@ def compose_postgres_app(
     grant_repo = None
     camera_repo = None
     mutation_txn = None
+    sv_repo = None
     try:
         event_repo = PostgresEventSink(dsn)
         grant_repo = PostgresGrantRepository(dsn)
         camera_repo = PostgresCameraRepository(dsn)
+        sv_repo = PostgresSourceValidationRepository(dsn)
 
         # Schema validation: reject outdated or unmigrated databases before
         # the app is returned. Each adapter checks alembic_version against
@@ -117,6 +125,7 @@ def compose_postgres_app(
         event_repo.check_schema()
         grant_repo.check_schema()
         camera_repo.check_schema()
+        sv_repo.check_schema()
 
         # Mutation transaction adapter: dedicated async pool.
         # Opened and verified in the application lifespan.
@@ -137,10 +146,13 @@ def compose_postgres_app(
                 camera_repository=camera_repo,
                 mutation_txn=mutation_txn,
                 mutation_admission=MutationAdmission(mutation_admission_limit),
+                source_validation_repo=sv_repo,
+                source_credential_resolver=source_credential_resolver,
+                source_validation_worker=source_validation_worker,
             )
         )
     except Exception:
-        _close_repos(event_repo, grant_repo, camera_repo)
+        _close_repos(event_repo, grant_repo, camera_repo, sv_repo)
         raise
 
     # Readiness contributor: the database is a required dependency.
@@ -164,18 +176,19 @@ def compose_postgres_app(
     app.state.readiness_checker.add_contributor(_DbReadinessContributor())
 
     # Owned lifecycle: open and close all pools on application startup/shutdown.
-    from contextlib import asynccontextmanager
+    inner_lifespan = app.router.lifespan_context
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         try:
             await mutation_txn.open()
-            yield
+            async with inner_lifespan(app):
+                yield
         finally:
             try:
                 await mutation_txn.close()
             finally:
-                _close_repos(event_repo, grant_repo, camera_repo)
+                _close_repos(event_repo, grant_repo, camera_repo, sv_repo)
 
 
     app.router.lifespan_context = lifespan
@@ -198,6 +211,12 @@ class AppConfig:
 
     mutation_txn: MutationTransactionFactory | None = None
     mutation_admission: MutationAdmission | None = None
+
+    source_validation_repo: object | None = None
+    source_credential_resolver: object | None = None
+    source_validation_worker: object | None = None
+    sv_queue_limit: int = 16
+    sv_probe_deadline_s: float = 30.0
 
 
 _VALIDATION_FIELDS = frozenset({"camera_id", "site_id", "display_name", "source_ref"})
@@ -262,7 +281,10 @@ async def _scoped_validation_handler(
     return await _starlette_422(request, exc)
 
 
-_CAMERA_WRITE_ROUTES = frozenset({("create_camera", "POST"), ("patch_camera", "PATCH")})
+_CAMERA_WRITE_ROUTES = frozenset({
+    ("create_camera", "POST"), ("patch_camera", "PATCH"),
+    ("create_source_validation", "POST"),
+})
 
 
 def create_app(config: AppConfig | None = None) -> FastAPI:
@@ -279,11 +301,40 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     """
     cfg = config or AppConfig()
 
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        dispatcher = None
+        app.state.source_validation_available = False
+        try:
+            if cfg.source_validation_repo is not None:
+                from ..application.source_validation_dispatcher import (
+                    DispatcherConfig,
+                    SourceValidationDispatcher,
+                )
+
+                options = {}
+                if cfg.source_validation_worker is not None:
+                    options["worker"] = cfg.source_validation_worker
+                dispatcher = SourceValidationDispatcher(
+                    cfg.source_validation_repo,
+                    cfg.source_credential_resolver,
+                    DispatcherConfig(probe_deadline_s=cfg.sv_probe_deadline_s),
+                    **options,
+                )
+                await dispatcher.start()
+                app.state.source_validation_available = cfg.source_credential_resolver is not None
+            yield
+        finally:
+            app.state.source_validation_available = False
+            if dispatcher is not None:
+                await dispatcher.stop()
+
     app = FastAPI(
         title="AVA Adaptive Video Analytics API",
         version=cfg.contract_version,
         docs_url="/docs",
         redoc_url=None,
+        lifespan=lifespan,
     )
 
     app.add_exception_handler(AuthenticationError, problem_handler)
@@ -361,5 +412,24 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
                 detail="Cursor-paginated, grant-scoped event and camera reads.",
             )
         )
+
+    if cfg.source_validation_repo is not None:
+        from ..application.capabilities import Capability
+        from .routes_source_validation import router as sv_router
+
+        app.state.source_validation_repo = cfg.source_validation_repo
+        app.state.source_validation_available = False
+        app.state.sv_queue_limit = cfg.sv_queue_limit
+        app.state.sv_probe_deadline_s = cfg.sv_probe_deadline_s
+        app.include_router(sv_router, prefix="/api/v1")
+        if cfg.source_credential_resolver is not None:
+            app.state.capability_registry.register(
+                Capability(
+                    id="source.validations",
+                    name="Source validation jobs",
+                    limits={"queue_limit": cfg.sv_queue_limit},
+                    detail="Point-in-time source validation.",
+                )
+            )
 
     return app

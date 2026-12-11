@@ -118,6 +118,12 @@ Admin GETs for `/api/v1/grants/{camera_id}` and `/api/v1/cameras/{camera_id}` re
 
 Mutation transactions use a separate async pool (default maximum four connections) with immediate bounded admission and five-second lock timeouts; contention or exhausted admission returns 409. Request logs contain identifiers, method, route template, status and duration, with no request bodies or credentials.
 
+## Source validation jobs
+
+When a source credential resolver is configured, the API accepts asynchronous validation jobs for a stored camera source or an opaque proposed source reference. References are stored in the job for durable recovery and are excluded from API responses; deployments must supply a process-spawn-compatible resolver that returns the actual connection credentials. Jobs are retained for seven days from creation and expired terminal jobs are removed by application maintenance, including when no resolver is configured. Results describe a point-in-time probe, not continuous camera health.
+
+The built-in PyAV probe reports explicit unauthorized and decoder-not-found errors as authentication and unsupported-codec failures. It also reports unreachable sources, missing frames, timeouts and unresolvable references. Some backends report generic open or read errors, so ambiguous failures remain classified conservatively and can require further diagnosis by an operator.
+
 ## Real identity-provider integration checks
 
 `python3 -m pytest -q tests/test_real_identity_integration.py` exercises the production JWT verifier against a disposable Keycloak realm with human and service identities, tenant/site restrictions, signing-key rotation, token expiry and provider outage/recovery. Install the development test dependencies first. Docker must be available, and both image digests from `ops/keycloak-compose.yml` must already be cached; missing prerequisites fail rather than silently skip these acceptance checks. The regular `make test-integration` and coverage gates include them.

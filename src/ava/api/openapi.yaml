@@ -960,6 +960,320 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
+  /source-validations:
+    parameters:
+      - $ref: "#/components/parameters/XCorrelationId"
+      - $ref: "#/components/parameters/IdempotencyKey"
+    post:
+      operationId: createSourceValidation
+      summary: Submit a source validation job (configurator/admin)
+      description: |
+        Probes a proposed or stored camera source and returns reachability,
+        codec, dimensions, frame rate and a sanitized structured failure.
+
+        Body is either `{"camera_id": ...}` (stored source from the registry)
+        or `{"source_ref": ...}` (proposed source). Exactly one required;
+        both or neither → 422. Camera branch: unknown, soft-deleted, or
+        tenant-inaccessible camera → 404 `not_found` (no existence leak).
+
+        Idempotent mutation (ADR-20). Requires Idempotency-Key. Returns 202
+        with the queued job. Retries with the same key and matching body
+        replay the original 202; a changed body with the same key returns
+        409 `idempotency_key_reused`.
+
+        Queue limit: when the per-process queue (default 16) is full, POST
+        returns 429 `queue_full` with `Retry-After: 5`.
+
+        Role gate: `configurator` or `admin`. Tenant isolation enforced even
+        for admins (contract §2.2).
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SourceValidationRequest"
+      responses:
+        "202":
+          description: Job queued and accepted.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/XCorrelationId"
+            X-Request-Id:
+              $ref: "#/components/headers/XRequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SourceValidationJobResponse"
+        "400":
+          description: Missing or malformed Idempotency-Key.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/XCorrelationId"
+            X-Request-Id:
+              $ref: "#/components/headers/XRequestId"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+        "401":
+          description: Missing, invalid token or insufficient role.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/XCorrelationId"
+            X-Request-Id:
+              $ref: "#/components/headers/XRequestId"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+        "404":
+          description: Camera not found or not accessible to the caller.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/XCorrelationId"
+            X-Request-Id:
+              $ref: "#/components/headers/XRequestId"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+        "409":
+          description: Idempotency key reused with different request.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/XCorrelationId"
+            X-Request-Id:
+              $ref: "#/components/headers/XRequestId"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+        "422":
+          description: Request body failed validation.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/XCorrelationId"
+            X-Request-Id:
+              $ref: "#/components/headers/XRequestId"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+        "429":
+          description: Source validation queue is full.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              schema:
+                type: integer
+                minimum: 1
+            X-Correlation-Id:
+              $ref: "#/components/headers/XCorrelationId"
+            X-Request-Id:
+              $ref: "#/components/headers/XRequestId"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+        "502":
+          description: Source validation service is not configured.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/XCorrelationId"
+            X-Request-Id:
+              $ref: "#/components/headers/XRequestId"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+  /source-validations/{job_id}:
+    parameters:
+      - $ref: "#/components/parameters/XCorrelationId"
+      - $ref: "#/components/parameters/IdempotencyKey"
+    get:
+      operationId: getSourceValidation
+      summary: Poll a source validation job (same tenant)
+      description: |
+        Returns the current state of a source validation job. Tenant
+        isolation is enforced in the repository query: a job from another
+        tenant returns 404 `not_found` (no existence leak).
+
+        Read authorization: creator or admin/configurator in the same tenant
+        always allowed. Viewer/operator on camera-bound jobs requires a
+        still-current grant to that camera at read time. Revocation removes
+        access immediately: a revoked tenant gets 404 even for its own
+        in-flight jobs. Proposed-source jobs are creator-scoped only.
+
+        The response never includes `source_ref_hash` or raw source refs.
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: job_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Current job state.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/XCorrelationId"
+            X-Request-Id:
+              $ref: "#/components/headers/XRequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SourceValidationJobResponse"
+        "400":
+          description: Missing or malformed Idempotency-Key.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/XCorrelationId"
+            X-Request-Id:
+              $ref: "#/components/headers/XRequestId"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+        "401":
+          description: Missing or invalid bearer token.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/XCorrelationId"
+            X-Request-Id:
+              $ref: "#/components/headers/XRequestId"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+        "404":
+          description: Job not found or not accessible to the caller.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/XCorrelationId"
+            X-Request-Id:
+              $ref: "#/components/headers/XRequestId"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+        "502":
+          description: Source validation service is not configured.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/XCorrelationId"
+            X-Request-Id:
+              $ref: "#/components/headers/XRequestId"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+  /source-validations/{job_id}/cancel:
+    parameters:
+      - $ref: "#/components/parameters/XCorrelationId"
+      - $ref: "#/components/parameters/IdempotencyKey"
+    post:
+      operationId: cancelSourceValidation
+      summary: Cancel a source validation job (creator or admin/configurator)
+      description: |
+        Cancels a queued or running source validation job. Queued jobs are
+        cancelled immediately; running jobs receive a cancellation request
+        that the dispatcher finalizes as `cancelled`. Terminal jobs return
+        409 `job_terminal`.
+
+        Only the creator or an admin/configurator in the same tenant may
+        cancel. Cancellation is idempotent in effect (repeated cancel of an
+        already-cancelled job returns 200 with the same body) but each
+        request still carries an Idempotency-Key per ADR-20.
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: job_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Job cancelled (or already cancelled).
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/XCorrelationId"
+            X-Request-Id:
+              $ref: "#/components/headers/XRequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SourceValidationJobResponse"
+        "400":
+          description: Missing or malformed Idempotency-Key.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/XCorrelationId"
+            X-Request-Id:
+              $ref: "#/components/headers/XRequestId"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+        "401":
+          description: Missing or invalid bearer token.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/XCorrelationId"
+            X-Request-Id:
+              $ref: "#/components/headers/XRequestId"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+        "403":
+          description: Caller is not the creator and lacks admin/configurator role.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/XCorrelationId"
+            X-Request-Id:
+              $ref: "#/components/headers/XRequestId"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+        "404":
+          description: Job not found or not accessible to the caller.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/XCorrelationId"
+            X-Request-Id:
+              $ref: "#/components/headers/XRequestId"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+        "409":
+          description: Job is already in a terminal state.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/XCorrelationId"
+            X-Request-Id:
+              $ref: "#/components/headers/XRequestId"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+        "502":
+          description: Source validation service is not configured.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/XCorrelationId"
+            X-Request-Id:
+              $ref: "#/components/headers/XRequestId"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
 components:
   headers:
     XRequestId:
@@ -1600,6 +1914,103 @@ components:
         display_name:
           type: ["string", "null"]
           description: Human-readable label (F-2-S1); null when unset.
+
+    # ── Source validation (F-2-S2) ───────────────────────────────────────
+    SourceValidationRequest:
+      type: object
+      description: |
+        Request body for POST /source-validations. Exactly one of
+        `camera_id` or `source_ref` must be provided; both or neither → 422.
+        Unknown properties are rejected.
+      additionalProperties: false
+      properties:
+        camera_id:
+          type: ["string", "null"]
+          minLength: 1
+          maxLength: 128
+          description: |
+            Camera ID for stored-source jobs (must have a source_ref in the
+            registry). Mutually exclusive with `source_ref`.
+        source_ref:
+          type: ["string", "null"]
+          minLength: 1
+          maxLength: 256
+          pattern: '^[a-zA-Z0-9][a-zA-Z0-9._:/\-]{0,255}$'
+          description: |
+            Opaque secret-manager reference for proposed-source jobs.
+            Write-only; never returned in responses. Mutually exclusive
+            with `camera_id`.
+
+    SourceValidationJobResponse:
+      type: object
+      description: |
+        Response for a source validation job (GET and POST 202). Never
+        includes `source_ref_hash` or raw source refs. Error details are
+        fixed safe messages from the application-layer table; native
+        exception text is never exposed.
+      required: [job_id, status, created_at]
+      properties:
+        job_id:
+          type: string
+          description: Opaque job identifier (prefixed `job_`).
+        status:
+          type: string
+          enum: [queued, running, cancellation_requested, succeeded, failed, cancelled]
+          description: Current job lifecycle state.
+        camera_id:
+          type: ["string", "null"]
+          description: Camera ID for stored-source jobs; null for proposed-source jobs.
+        created_at:
+          $ref: "#/components/schemas/Instant"
+        started_at:
+          oneOf:
+            - $ref: "#/components/schemas/Instant"
+            - type: "null"
+          description: When the probe started; null while queued.
+        finished_at:
+          oneOf:
+            - $ref: "#/components/schemas/Instant"
+            - type: "null"
+          description: When the job reached a terminal state; null while in flight.
+        result:
+          type: ["object", "null"]
+          description: |
+            Probe result when succeeded. Contains `reachable` (boolean),
+            `codec` (decoder name, best-effort), `width` (integer),
+            `height` (integer), and `fps` (number; 0 when unknown).
+            Null for non-succeeded jobs.
+          properties:
+            reachable:
+              type: boolean
+            codec:
+              type: ["string", "null"]
+              description: Decoder codec name (best-effort).
+            width:
+              type: ["integer", "null"]
+              minimum: 1
+            height:
+              type: ["integer", "null"]
+              minimum: 1
+            fps:
+              type: ["number", "null"]
+              minimum: 0
+              description: Container-reported frame rate; 0 when unknown.
+        error_code:
+          type: ["string", "null"]
+          description: |
+            Machine-readable failure code for failed/cancelled jobs.
+            The built-in worker reports explicit unauthorized and decoder-not-found
+            errors as `auth_failed` and `unsupported_codec`. It also returns
+            `timeout`, `no_frames`, `unreachable`, `source_unresolvable`, or
+            `internal`. Generic backend errors may obscure the underlying cause;
+            ambiguous failures are classified conservatively. Cancellation is
+            represented by `cancelled` status. Null for non-terminal jobs.
+        error_detail:
+          type: ["string", "null"]
+          description: |
+            Fixed safe message from the application-layer table. No secrets,
+            paths, URLs, hostnames, ports or vendor output. Native exception
+            text is never stored or returned.
 
     # ── External binding ────────────────────────────────────────────────
     Binding:

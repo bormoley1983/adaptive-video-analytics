@@ -24,7 +24,9 @@ def installed_api_provenance() -> dict:
     for name in ("ava", "ava.api.app", "ava.infrastructure.jwks_verifier",
                  "ava.persistence.postgres", "ava.api.routes_events",
                  "ava.api.dto_events", "ava.application.mutation",
-                 "ava.persistence.mutation_postgres"):
+                 "ava.persistence.mutation_postgres", "ava.api.routes_source_validation",
+                 "ava.application.source_validation_dispatcher",
+                 "ava.persistence.source_validation_postgres"):
         path = Path(import_module(name).__file__).resolve()
         if not path.is_relative_to(prefix) or "site-packages" not in path.parts:
             raise RuntimeError("API acceptance cannot load source-checkout modules")
@@ -32,6 +34,35 @@ def installed_api_provenance() -> dict:
         module_hashes[name] = hashlib.sha256(path.read_bytes()).hexdigest()
     return {"noneditable": True, "version": package.version,
             "python_prefix": str(prefix), "modules": modules, "module_sha256": module_hashes}
+
+
+class AcceptanceSourceResolver:
+    """Return only the known synthetic credential used by the acceptance probe."""
+
+    def resolve(self, source_ref):
+        from ava.application.source_validation import SourceCredential
+
+        if source_ref.startswith(("vault://e2e-unreachable-", "vault://e2e-auth-", "vault://e2e-codec-")):
+            port = int(source_ref.rsplit("-", 1)[1])
+            return SourceCredential(url=f"rtsp://e2e-private-user:e2e-private-password@127.0.0.1:{port}/stream")
+        if source_ref != "vault://e2e-source-validation-private-ref":
+            return None
+        return SourceCredential(
+            url="rtsp://e2e-private-user:e2e-private-password@127.0.0.1/stream"
+        )
+
+
+def acceptance_source_worker(resolver, source_ref, deadline_s):
+    """Exercise the resolver handoff in a subprocess without network access."""
+    if source_ref.startswith(("vault://e2e-unreachable-", "vault://e2e-auth-", "vault://e2e-codec-")):
+        from ava.application.source_validation_dispatcher import _probe_worker
+
+        return _probe_worker(resolver, source_ref, deadline_s)
+    credential = resolver.resolve(source_ref)
+    if (credential is None or credential.url !=
+            "rtsp://e2e-private-user:e2e-private-password@127.0.0.1/stream"):
+        return {"ok": False, "error_code": "source_unresolvable"}
+    return {"ok": True, "width": 320, "height": 240, "fps": 25.0, "codec": "H264"}
 
 
 def main():
@@ -46,7 +77,11 @@ def main():
     proof_path = Path(config["provenance_path"])
     proof_path.write_text(json.dumps(proof, indent=2))
     policy = JwksRsaVerifier(config["issuer"], config["jwks_uri"], "ava-api")
-    app = compose_postgres_app(config["dsn"], identity_policy=policy)
+    app = compose_postgres_app(
+        config["dsn"], identity_policy=policy,
+        source_credential_resolver=AcceptanceSourceResolver(),
+        source_validation_worker=acceptance_source_worker,
+    )
     production_lifespan = app.router.lifespan_context
 
     @asynccontextmanager

@@ -12,15 +12,16 @@ license = { text = "Proprietary - internal PoC" }
 authors = [{ name = "AVA" }]
 
 # Conventional + prompted detection dependencies.
-# Pinned to the exact measured stack from the tested ava/e1:local image (B-016).
-# The full transitive closure is captured in requirements.lock.txt; a clean
-# rebuild installs from that lock so the tested versions are reproduced exactly.
+# The inference baseline is pinned to the tested ava/e1:local image (B-016).
+# The baseline transitive closure and source-probe dependency are pinned in
+# requirements.lock.txt for clean rebuilds.
 dependencies = [
     # Core inference (measured on ai-host1, torch cu130 wheels).
     "ultralytics==8.4.183",
     "torch==2.14.1",
     "torchvision==0.29.1",
     "opencv-python-headless==5.0.0.93",
+    "av==18.1.1",
     # YOLOE text-prompting tokenizer dependency (ADR-3), pinned to the exact
     # commit that was tested rather than a moving @main ref.
     "clip @ git+https://github.com/ultralytics/CLIP.git@7ffa84b3bfa40c42ecc1c77147a855e69cb2dd40",

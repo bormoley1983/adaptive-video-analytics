@@ -175,7 +175,7 @@ class TestS5ReadSideIntegration:
             row = conn.execute(
                 "SELECT version_num FROM alembic_version"
             ).fetchone()
-            assert row[0] == "0005"
+            assert row[0] == "0006"
             # camera_grants table from 0002 still present.
             grant_cols = {
                 r[0]
@@ -430,7 +430,7 @@ class TestS5ReadSideIntegration:
                 rev = conn.execute(
                     "SELECT version_num FROM alembic_version"
                 ).fetchone()
-                assert rev[0] == "0005"
+                assert rev[0] == "0006"
                 rows = conn.execute(
                     "SELECT camera_id, site_id, deleted_at FROM cameras ORDER BY camera_id"
                 ).fetchall()
@@ -653,7 +653,7 @@ class TestS5ReadSideIntegration:
                 assert rev[0] == "0002"
 
             # compose_postgres_app must reject the outdated schema.
-            with pytest.raises(RuntimeError, match="0002.*0005|not migrated"):
+            with pytest.raises(RuntimeError, match="0002.*0006|not migrated"):
                 compose_postgres_app(pg["dsn"])
         finally:
             with _connect(pg, autocommit=True) as conn:

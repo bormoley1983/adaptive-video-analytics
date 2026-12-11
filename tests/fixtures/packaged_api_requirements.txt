@@ -6,6 +6,7 @@
 # path. If the API dependency surface changes, regenerate by diffing the
 # pyproject dependencies against this file.
 
+av==18.1.1
 annotated-types==0.8.0
 anyio==4.15.1
 certifi==2026.10.19
