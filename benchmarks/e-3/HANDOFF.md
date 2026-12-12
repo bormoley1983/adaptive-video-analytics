@@ -1,14 +1,14 @@
 # Conventional DeepStream compatibility checkpoint
 
-Date: 2026-10-24. Branch: `agent/e3-t1-compat-spike`. Base: `15c5c3829e5eb65963725f8e1b9b9e8d7f2d1635`. Worktree: `/home/admaccess/dev/adaptive-video-analytics/worktrees/e3-t1-compat-spike`.
+Date: 2026-10-24. Branch: `agent/e3-t1-compat-spike`. Base: `15c5c3829e5eb65963725f8e1b9b9e8d7f2d1635`. Worktree: `./worktrees/e3-t1-compat-spike`.
 
 ## Start here in the next chat
 
 Continue from this task worktree, not the older untracked parser/config files in the develop checkout. Both approved hardware runs have already completed; do not rerun them merely to resume. Read this file and `report.md`, then inspect status and the uncommitted diff. The next step is review of this conventional slice; YOLOE needs a separately scoped QA/plan session. Commit/push/MR/merge have not occurred, and run approval is not commit or merge approval.
 
-Private docs remain only in `/home/admaccess/adaptive-video-analytics/docs/`. Read that checkout's `docs/intro.md`, `docs/dev-plan/E-3.md`, `docs/tests_rules.md` and `docs/progress/2026-10-24.md` as required by AGENTS.md. Do not assume ignored docs, videos or models were copied into this worktree.
+Paths in this handoff are relative to the primary checkout. Its `./docs/` contains the private docs. Read `docs/intro.md`, `docs/dev-plan/E-3.md`, `docs/tests_rules.md` and `docs/progress/2026-10-24.md` as required by AGENTS.md. Do not assume ignored docs, videos or models were copied into this worktree.
 
-The successful run's key evidence has been recovered from `/tmp` into the Git-ignored directory: `/home/admaccess/dev/adaptive-video-analytics/worktrees/e3-t1-compat-spike/results/e3-t1-handoff-2026-10-24/`. It contains detections, the full successful app log, successful decoder log, both controlled capability-probe logs, parser build/test log, the exact runtime parser library and all Makefile gate output. `SHA256SUMS` verifies all eight artifacts; all checks returned OK. These artifacts stay outside Git and must be recovered before removing the worktree.
+The successful run's key evidence has been recovered from `/tmp` into the Git-ignored directory: `./worktrees/e3-t1-compat-spike/results/e3-t1-handoff-2026-10-24/`. It contains detections, the full successful app log, successful decoder log, both controlled capability-probe logs, parser build/test log, the exact runtime parser library and all Makefile gate output. `SHA256SUMS` verifies all eight artifacts; all checks returned OK. These artifacts stay outside Git and must be recovered before removing the worktree.
 
 ## Approved scope and result
 
