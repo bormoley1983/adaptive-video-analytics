@@ -1,6 +1,6 @@
 # Conventional DeepStream compatibility checkpoint
 
-Date: 2026-10-24. Branch: `agent/e3-t1-compat-spike`. Base: `15c5c3829e5eb65963725f8e1b9b9e8d7f2d1635`. Worktree: `/home/admaccess/ava-worktrees/e3-t1-compat-spike`.
+Date: 2026-10-24. Branch: `agent/e3-t1-compat-spike`. Base: `15c5c3829e5eb65963725f8e1b9b9e8d7f2d1635`. Worktree: `/home/admaccess/dev/adaptive-video-analytics/worktrees/e3-t1-compat-spike`.
 
 ## Start here in the next chat
 
@@ -8,7 +8,7 @@ Continue from this task worktree, not the older untracked parser/config files in
 
 Private docs remain only in `/home/admaccess/adaptive-video-analytics/docs/`. Read that checkout's `docs/intro.md`, `docs/dev-plan/E-3.md`, `docs/tests_rules.md` and `docs/progress/2026-10-24.md` as required by AGENTS.md. Do not assume ignored docs, videos or models were copied into this worktree.
 
-The successful run's key evidence has been recovered from `/tmp` into the Git-ignored directory: `/home/admaccess/ava-worktrees/e3-t1-compat-spike/results/e3-t1-handoff-2026-10-24/`. It contains detections, the full successful app log, successful decoder log, both controlled capability-probe logs, parser build/test log, the exact runtime parser library and all Makefile gate output. `SHA256SUMS` verifies all eight artifacts; all checks returned OK. These artifacts stay outside Git and must be recovered before removing the worktree.
+The successful run's key evidence has been recovered from `/tmp` into the Git-ignored directory: `/home/admaccess/dev/adaptive-video-analytics/worktrees/e3-t1-compat-spike/results/e3-t1-handoff-2026-10-24/`. It contains detections, the full successful app log, successful decoder log, both controlled capability-probe logs, parser build/test log, the exact runtime parser library and all Makefile gate output. `SHA256SUMS` verifies all eight artifacts; all checks returned OK. These artifacts stay outside Git and must be recovered before removing the worktree.
 
 ## Approved scope and result
 
