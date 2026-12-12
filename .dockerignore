@@ -1,5 +1,6 @@
 # Private documentation must not enter build contexts or images.
 docs/
+worktrees/
 .git/
 .env
 .env.*

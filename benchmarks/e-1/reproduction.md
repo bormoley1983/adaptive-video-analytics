@@ -1,10 +1,6 @@
 # E-1 manual reproduction guide
 
-Run this on `ai-host1` from the workspace root:
-
-```bash
-cd /home/admaccess/adaptive-video-analytics
-```
+Run these commands on `ai-host1` from the repository root.
 
 Everything below is copy-paste. Each section is independent — you can run just the parts you want. Expected outputs are given so you can confirm a clean reproduction.
 
@@ -183,7 +179,7 @@ Expected: `5 passed`. The two test modules are:
 ## 6. Quick reference (single block)
 
 ```bash
-cd /home/admaccess/adaptive-video-analytics
+# Run from the repository root.
 
 # Build once
 docker compose build

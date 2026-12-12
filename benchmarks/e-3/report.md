@@ -117,10 +117,10 @@ The successful app output/log, decoder-success log, controlled probe logs, parse
 
 The parser build uses `build_parser.sh` in the pinned SDK image without GPU access. NVIDIA headers emit warnings under `-Wall -Wextra`; the initial `-Werror` attempt failed on those warnings. The tested rebuild is byte-identical to the successful-run library. Contract tests cover missing output, thresholds, class limits, NMS, coordinate mapping, right/bottom clipping, zero-area rejection, global top-K and JSONL append/empty-frame behavior.
 
-The repository gates ran through host make and the existing CPU-only dev image:
+The repository gates ran through host make and the existing CPU-only dev image. Run the command from the primary checkout.
 
 ```bash
-make -k 'PYTHON=docker run --rm -e PYTHONDONTWRITEBYTECODE=1 -e PYTEST_ADDOPTS=-pno:cacheprovider -e COVERAGE_FILE=/tmp/ava-coverage -e RUFF_CACHE_DIR=/tmp/ruff-cache -v /home/admaccess/ava-worktrees/e3-t1-compat-spike:/work:ro -w /work ava/dev:local' \
+make -k 'PYTHON=docker run --rm -e PYTHONDONTWRITEBYTECODE=1 -e PYTEST_ADDOPTS=-pno:cacheprovider -e COVERAGE_FILE=/tmp/ava-coverage -e RUFF_CACHE_DIR=/tmp/ruff-cache -v "$(abspath ./worktrees/e3-t1-compat-spike):/work:ro" -w /work ava/dev:local' \
   test-unit test-integration test-e2e test-infra test-coverage lint
 ```
 
@@ -266,7 +266,7 @@ A true quality comparison (detection/tracking parity between the live opencv ada
 
 | Item | Value |
 | --- | --- |
-| Task branch | `agent/e3-t5-capacity-sweep` (worktree `../ava-worktrees/e3-t5-capacity-sweep`) |
+| Task branch | `agent/e3-t5-capacity-sweep` (worktree `./worktrees/e3-t5-capacity-sweep`) |
 | GPU | RTX 3090 GPU 0 only; `CUDA_VISIBLE_DEVICES=0`; GPU 1 (llama-server) untouched |
 | Sweep driver | `harness/run_capacity_sweep.sh` (`START_INDEX` resume supported) |
 | Bring-up | `./harness/stack.sh up --no-ops`; health via `./harness/stack.sh status`, `./harness/probe.sh` |

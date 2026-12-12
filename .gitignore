@@ -50,3 +50,6 @@ ops/backups/
 
 # Installed API workflow environment rebuilt by the E2E gate.
 .venv-e2e/
+
+# Local task checkouts.
+/worktrees/
