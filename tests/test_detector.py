@@ -9,6 +9,9 @@ are mapped to normalised Detection records correctly.
 
 from __future__ import annotations
 
+import sys
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
@@ -196,9 +199,59 @@ def test_prompted_detect_no_boxes_returns_empty(tmp_path) -> None:
 
 
 def test_prompted_detect_requires_load(tmp_path) -> None:
-    det = PromptedDetector(tmp_path / "yoloe.pt", device=None)
+    det = PromptedDetector(tmp_path / "yoloe.pt", device=None, prompts=["person"])
     with pytest.raises(AssertionError):
         det.detect(0, 0.0, np.zeros((10, 10, 3), dtype=np.uint8))
+
+
+@pytest.mark.parametrize("prompts", [None, []])
+def test_prompted_detector_requires_nonempty_prompts(tmp_path, prompts) -> None:
+    with pytest.raises(ValueError, match="at least one prompt"):
+        PromptedDetector(tmp_path / "yoloe.pt", device=None, prompts=prompts)
+
+
+def test_prompted_detect_drops_out_of_profile_classes(tmp_path) -> None:
+    det = PromptedDetector(tmp_path / "yoloe.pt", device=None, prompts=["person", "car"])
+    boxes = _FakeBoxes(xyxy=[(0, 0, 1, 1)] * 6,
+                       cls=[-1, 0, 1, 2, 10, -0.5], conf=[0.8] * 6)
+    det._model = _fake_model(boxes, {0: "wrong", 1: "wrong", 2: "bag"})
+
+    result = det.detect(0, 0.0, np.zeros((10, 10, 3), dtype=np.uint8))
+
+    assert [(d.class_id, d.label) for d in result.detections] == [(0, "person"), (1, "car")]
+
+
+def test_prompted_detector_preserves_original_prompt_profile(tmp_path) -> None:
+    prompts = ["person", "car"]
+    det = PromptedDetector(tmp_path / "yoloe.pt", device=None, prompts=prompts)
+    prompts[0] = "bag"
+    prompts.append("bike")
+    boxes = _FakeBoxes(xyxy=[(0, 0, 1, 1)] * 2, cls=[0, 2], conf=[0.8, 0.8])
+    det._model = _fake_model(boxes, {0: "bag", 2: "bike"})
+
+    result = det.detect(0, 0.0, np.zeros((10, 10, 3), dtype=np.uint8))
+
+    assert [(d.class_id, d.label) for d in result.detections] == [(0, "person")]
+
+
+def test_prompted_load_binds_a_copy_of_the_prompt_profile(tmp_path, monkeypatch) -> None:
+    bound = []
+
+    class Model:
+        def to(self, device):
+            pass
+
+        def set_classes(self, prompts):
+            bound.extend(prompts)
+            prompts.clear()
+
+    monkeypatch.setitem(sys.modules, "ultralytics", SimpleNamespace(YOLO=lambda _: Model()))
+    det = PromptedDetector(tmp_path / "yoloe.pt", device=None, prompts=["person", "car"])
+
+    det.load()
+
+    assert bound == ["person", "car"]
+    assert det.prompts == ("person", "car")
 
 
 # --- loaded-model guard: the assert passes when a model is present -----------

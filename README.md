@@ -51,6 +51,8 @@ docker compose run --rm ava run --config /configs/run-e2-rules.yaml
 docker compose run --rm ava run --config /configs/run-e2-negative.yaml
 ```
 
+Prompted detectors require a nonempty ordered `prompts` list. Detection labels come from that profile, and detections with class IDs outside it are discarded.
+
 Outputs land under `results/<path>/`: `detections.jsonl` and `annotated.mp4`. Rule-enabled runs also write `events.jsonl`. The event/evidence contract, snapshot/clip materialization and run isolation exist, but evidence-window correctness remains subject to the documented validation gates; do not treat a locator as verified until its file resolves. Override the GPU with `AVA_GPU=<index-or-uuid> docker compose run ...`.
 
 ## PostgreSQL persistence
