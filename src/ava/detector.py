@@ -157,11 +157,17 @@ class PromptedDetector(Detector):
                  text_encoder: Path | None = None,
                  confidence: float = 0.35, iou: float = 0.5) -> None:
         super().__init__(model_path, device)
-        self.prompts = prompts or []
+        if not prompts:
+            raise ValueError("prompted detector requires at least one prompt")
+        self._prompts = tuple(prompts)
         self.text_encoder = text_encoder
         self.confidence = confidence
         self.iou = iou
         self._model = None
+
+    @property
+    def prompts(self) -> tuple[str, ...]:
+        return self._prompts
 
     def load(self) -> None:  # pragma: no cover - hardware path (ADR-11)
         if self._model is not None:
@@ -191,8 +197,7 @@ class PromptedDetector(Detector):
         # YOLOE-26 binds text prompts by fusing embeddings into the model before
         # inference (ADR-3: classes configured before the run). This generates
         # the MobileCLIP text-encoder pass once, up front.
-        if self.prompts:
-            self._model.set_classes(self.prompts)
+        self._model.set_classes(list(self.prompts))
 
     def detect(self, frame_index: int, timestamp_s: float, bgr_frame) -> FrameResult:
         assert self._model is not None, "call load() first"  # pragma: no branch
@@ -208,10 +213,13 @@ class PromptedDetector(Detector):
             h, w = bgr_frame.shape[:2]
             boxes = res.boxes
             for i in range(len(boxes)):
+                cls_value = float(boxes.cls[i])
+                if not cls_value.is_integer() or not 0 <= cls_value < len(self.prompts):
+                    continue
                 x1, y1, x2, y2 = (float(v) for v in boxes.xyxy[i].tolist())
-                cls_id = int(boxes.cls[i])
+                cls_id = int(cls_value)
                 conf = float(boxes.conf[i])
-                label = res.names.get(cls_id, str(cls_id))
+                label = self.prompts[cls_id]
                 detections.append(
                     Detection(
                         class_id=cls_id,

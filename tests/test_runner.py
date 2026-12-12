@@ -146,7 +146,7 @@ def test_build_detector_prompted(tmp_path):
     config.detector.prompts = ["person", "car"]
     det = runner.build_detector(config)
     assert type(det).__name__ == "PromptedDetector"
-    assert det.prompts == ["person", "car"]
+    assert det.prompts == ("person", "car")
 
 
 # --- camera run (rules + events + evidence) ----------------------------------
