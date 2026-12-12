@@ -3,18 +3,19 @@
 # Requires container 'deepstream-e3' running with mounts:
 #   -v <repo>/benchmarks/e-3:/host-bench
 #   -v /tmp/e3-yoloe-output:/host-out
-#   -v /home/admaccess/yoloe-export:/host-models
+#   -v "${AVA_YOLOE_EXPORT_DIR:-$HOME/yoloe-export}:/host-models"
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OUT_DIR="${AVA_OUT_DIR:-/tmp/e3-yoloe-output}"
+YOLOE_EXPORT_DIR="${AVA_YOLOE_EXPORT_DIR:-$HOME/yoloe-export}"
 mkdir -p "$OUT_DIR"
 
 # Stage assets into container /tmp
 docker cp "$SCRIPT_DIR/config_infer_primary_yoloe.txt" deepstream-e3:/tmp/config_infer_primary_yoloe.txt
 docker cp "$SCRIPT_DIR/t1-yoloe-one-stream.txt" deepstream-e3:/tmp/t1-yoloe-one-stream.txt
 docker cp "$SCRIPT_DIR/libnvdsinfer_custom_yoloe.so" deepstream-e3:/tmp/libnvdsinfer_custom_yoloe.so
-docker cp /home/admaccess/yoloe-export/yoloe-26s-seg-det-only.engine deepstream-e3:/tmp/yoloe-26s-seg-det-only.engine
+docker cp "$YOLOE_EXPORT_DIR/yoloe-26s-seg-det-only.engine" deepstream-e3:/tmp/yoloe-26s-seg-det-only.engine
 docker cp "$SCRIPT_DIR/../../videos/crosswalk-day-pedestrians.mp4" deepstream-e3:/tmp/crosswalk.mp4
 
 # Clear previous output
